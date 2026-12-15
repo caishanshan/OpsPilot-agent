@@ -67,6 +67,14 @@ class ChatRequest(BaseModel):
     )
 
 
+class ResumeRequest(BaseModel):
+    """Request model for resuming an interrupted Human-in-the-loop workflow."""
+
+    approved: bool = Field(..., description="Whether the human supervisor approved the action")
+    refund_amount: float | None = Field(default=None, description="Optional adjusted refund amount")
+    comment: str = Field(default="", max_length=500, description="Optional supervisor review comment")
+
+
 class ChatResponse(BaseResponse):
     """Response model for chat endpoint.
 

@@ -24,6 +24,7 @@ from app.models.session import Session
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
+    ResumeRequest,
     StreamResponse,
 )
 from app.services.session_naming import maybe_name_session
@@ -71,6 +72,30 @@ async def chat(
         return ChatResponse(messages=result)
     except Exception as e:
         logger.exception("chat_request_failed", session_id=session.id, error=str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/resume", response_model=ChatResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["chat"][0])
+async def resume_chat(
+    request: Request,
+    resume_request: ResumeRequest,
+    session: Session = Depends(get_current_session),
+):
+    """Resume an interrupted Human-in-the-loop workflow (e.g. refund ticket approval)."""
+    try:
+        payload = resume_request.model_dump(exclude_none=True)
+        result = await agent.resume_interrupted(
+            resume_payload=payload,
+            session_id=session.id,
+            user_id=str(session.user_id),
+            username=session.username,
+        )
+        return ChatResponse(messages=result)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        logger.exception("resume_chat_failed", session_id=session.id, error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
 
 

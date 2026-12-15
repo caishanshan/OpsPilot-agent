@@ -185,20 +185,25 @@ class LangGraphAgent:
 
     # Define our tool node
     async def _tool_call(self, state: GraphState) -> Command:
-        """Process tool calls from the last message.
+        """Process tool calls with SQL self-correction tracking and output compression.
 
         Args:
             state: The current agent state containing messages and tool calls.
 
         Returns:
-            Command: Command object with updated messages and routing back to chat.
+            Command: Command object with updated messages, retry state, and routing back to chat.
         """
         tool_calls = state.messages[-1].tool_calls
+        max_tool_chars = 4000
 
         async def _execute_tool(tool_call: dict) -> ToolMessage:
             tool_result = await self.tools_by_name[tool_call["name"]].ainvoke(tool_call["args"])
+            content = str(tool_result)
+            # Context compression: truncate oversized SQL outputs to prevent token bloat
+            if len(content) > max_tool_chars:
+                content = content[:max_tool_chars] + "\n...[结果过长已截断压缩，请在 SQL 中补充筛选条件或更小的 LIMIT]"
             return ToolMessage(
-                content=tool_result,
+                content=content,
                 name=tool_call["name"],
                 tool_call_id=tool_call["id"],
             )
@@ -209,7 +214,32 @@ class LangGraphAgent:
         else:
             outputs = list(await asyncio.gather(*[_execute_tool(tc) for tc in tool_calls]))
 
-        return Command(update={"messages": outputs}, goto="chat")
+        # Track consecutive SQL errors for Self-Correction circuit breaking
+        sql_retry_count = state.sql_retry_count
+        last_sql_error = state.last_sql_error
+        for msg in outputs:
+            if msg.name == "mysql_query_tool":
+                text = str(msg.content)
+                if text.startswith("[SQL_ERROR]"):
+                    sql_retry_count += 1
+                    last_sql_error = text
+                    if sql_retry_count > 2:
+                        msg.content = (
+                            f"{text}\n\n[CIRCUIT_BREAKER] SQL 连续自修正重试已超过 2 次仍失败，"
+                            "请立即停止调用 mysql_query_tool，向用户如实说明查询失败原因。"
+                        )
+                elif not text.startswith("[SECURITY_BLOCKED]"):
+                    sql_retry_count = 0
+                    last_sql_error = ""
+
+        return Command(
+            update={
+                "messages": outputs,
+                "sql_retry_count": sql_retry_count,
+                "last_sql_error": last_sql_error,
+            },
+            goto="chat",
+        )
 
     async def create_graph(self) -> CompiledStateGraph:
         """Create and configure the LangGraph workflow.
@@ -321,19 +351,58 @@ class LangGraphAgent:
             state = await graph.aget_state(config)
             if state.next:
                 interrupt_value = state.tasks[0].interrupts[0].value if state.tasks else "Waiting for input."
-                logger.info("graph_interrupted", session_id=session_id, interrupt_value=str(interrupt_value))
-                return [Message(role="assistant", content=str(interrupt_value))]
+                display_text = (
+                    interrupt_value.get("message", str(interrupt_value))
+                    if isinstance(interrupt_value, dict)
+                    else str(interrupt_value)
+                )
+                logger.info("graph_interrupted", session_id=session_id, interrupt_value=display_text)
+                return [Message(role="assistant", content=display_text)]
 
             create_background_task(memory_service.add(user_id, response["messages"]))
             return self.__process_messages(response["messages"])
         except GraphInterrupt:
             state = await graph.aget_state(config)
             interrupt_value = state.tasks[0].interrupts[0].value if state.tasks else "Waiting for input."
-            logger.info("graph_interrupted", session_id=session_id, interrupt_value=str(interrupt_value))
-            return [Message(role="assistant", content=str(interrupt_value))]
+            display_text = (
+                interrupt_value.get("message", str(interrupt_value))
+                if isinstance(interrupt_value, dict)
+                else str(interrupt_value)
+            )
+            logger.info("graph_interrupted", session_id=session_id, interrupt_value=display_text)
+            return [Message(role="assistant", content=display_text)]
         except Exception as e:
             logger.exception("get_response_failed", error=str(e), session_id=session_id)
             raise
+
+    async def resume_interrupted(
+        self,
+        resume_payload: dict,
+        session_id: str,
+        user_id: Optional[str] = None,
+        username: Optional[str] = None,
+    ) -> list[Message]:
+        """Resume an interrupted Human-in-the-loop graph with structured approval payload."""
+        graph = await self._get_graph()
+        callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
+        config: RunnableConfig = {
+            "configurable": {"thread_id": session_id},
+            "callbacks": callbacks,
+            "metadata": {
+                "user_id": user_id,
+                "username": username,
+                "session_id": session_id,
+                "environment": settings.ENVIRONMENT.value,
+                "debug": settings.DEBUG,
+            },
+        }
+        state = await graph.aget_state(config)
+        if not state.next:
+            raise ValueError("当前会话没有待审批的挂起任务。")
+
+        response = await graph.ainvoke(Command(resume=resume_payload), config=config)
+        create_background_task(memory_service.add(user_id, response["messages"]))
+        return self.__process_messages(response["messages"])
 
     async def get_stream_response(
         self,
@@ -397,15 +466,25 @@ class LangGraphAgent:
             state = await graph.aget_state(config)
             if state.next:
                 interrupt_value = state.tasks[0].interrupts[0].value if state.tasks else "Waiting for input."
-                logger.info("graph_interrupted_stream", session_id=session_id, interrupt_value=str(interrupt_value))
-                yield str(interrupt_value)
+                display_text = (
+                    interrupt_value.get("message", str(interrupt_value))
+                    if isinstance(interrupt_value, dict)
+                    else str(interrupt_value)
+                )
+                logger.info("graph_interrupted_stream", session_id=session_id, interrupt_value=display_text)
+                yield display_text
             elif state.values and "messages" in state.values:
                 create_background_task(memory_service.add(user_id, state.values["messages"]))
         except GraphInterrupt:
             state = await graph.aget_state(config)
             interrupt_value = state.tasks[0].interrupts[0].value if state.tasks else "Waiting for input."
-            logger.info("graph_interrupted_stream", session_id=session_id, interrupt_value=str(interrupt_value))
-            yield str(interrupt_value)
+            display_text = (
+                interrupt_value.get("message", str(interrupt_value))
+                if isinstance(interrupt_value, dict)
+                else str(interrupt_value)
+            )
+            logger.info("graph_interrupted_stream", session_id=session_id, interrupt_value=display_text)
+            yield display_text
         except Exception as stream_error:
             logger.exception("stream_processing_failed", error=str(stream_error), session_id=session_id)
             raise stream_error

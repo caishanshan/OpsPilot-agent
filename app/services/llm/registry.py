@@ -64,37 +64,47 @@ class LLMRegistry:
     # provider only needs a "provider:model" string here, e.g.
     # {"name": "claude-opus", "model": "anthropic:claude-opus-4-6", "kwargs": {...}}.
     LLM_CONFIGS: List[Dict[str, Any]] = [
+        # {
+        #     "name": "gpt-5.6-luna",
+        #     "model": "gpt-5.6-luna",
+        #     "kwargs": {
+        #         "max_completion_tokens": settings.MAX_TOKENS,
+        #         "reasoning": {"effort": "medium"},
+        #     },
+        # },
+        # {
+        #     "name": "gpt-5.4",
+        #     "model": "gpt-5.4",
+        #     "kwargs": {
+        #         "max_completion_tokens": settings.MAX_TOKENS,
+        #         "reasoning": {"effort": "medium"},
+        #     },
+        # },
+        # {
+        #     "name": "gpt-5.4-mini",
+        #     "model": "gpt-5.4-mini",
+        #     "kwargs": {
+        #         "max_completion_tokens": settings.MAX_TOKENS,
+        #         "reasoning": {"effort": "low"},
+        #     },
+        # },
+        # {
+        #     "name": "gpt-5.4-nano",
+        #     "model": "gpt-5.4-nano",
+        #     "kwargs": {
+        #         "max_completion_tokens": settings.MAX_TOKENS,
+        #         "reasoning": {"effort": "low"},
+        #     },
+        # },
         {
-            "name": "gpt-5.6-luna",
-            "model": "gpt-5.6-luna",
-            "kwargs": {
-                "max_completion_tokens": settings.MAX_TOKENS,
-                "reasoning": {"effort": "medium"},
-            },
+            "name": "qwen4-35b-a3b",
+            "model": "openai:qwen4-35b-a3b",   # 走 OpenAIChat 兼容协议
+            "kwargs": {"max_completion_tokens": settings.MAX_TOKENS},
         },
         {
-            "name": "gpt-5.4",
-            "model": "gpt-5.4",
-            "kwargs": {
-                "max_completion_tokens": settings.MAX_TOKENS,
-                "reasoning": {"effort": "medium"},
-            },
-        },
-        {
-            "name": "gpt-5.4-mini",
-            "model": "gpt-5.4-mini",
-            "kwargs": {
-                "max_completion_tokens": settings.MAX_TOKENS,
-                "reasoning": {"effort": "low"},
-            },
-        },
-        {
-            "name": "gpt-5.4-nano",
-            "model": "gpt-5.4-nano",
-            "kwargs": {
-                "max_completion_tokens": settings.MAX_TOKENS,
-                "reasoning": {"effort": "low"},
-            },
+            "name": "glm-5.4",
+            "model": "openai:glm-5.4",
+            "kwargs": {"max_completion_tokens": settings.MAX_TOKENS},
         },
     ]
 

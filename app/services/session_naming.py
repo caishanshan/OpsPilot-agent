@@ -57,7 +57,7 @@ async def _persist_session_name(session_id: str, user_message: str) -> None:
                 SystemMessage(content=SESSION_TITLE_PROMPT),
                 HumanMessage(content=user_message[:500]),
             ],
-            model_name="gpt-5.4-nano",
+            model_name="qwen4-35b-a3b",
             response_format=SessionTitle,
             reasoning={"effort": "low"},
             max_tokens=32,
