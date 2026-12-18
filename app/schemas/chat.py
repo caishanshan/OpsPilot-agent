@@ -2,8 +2,10 @@
 
 import re
 from typing import (
+    Any,
     List,
     Literal,
+    Optional,
 )
 
 from pydantic import (
@@ -86,14 +88,16 @@ class ChatResponse(BaseResponse):
 
 
 class StreamResponse(BaseResponse):
-    """Response model for streaming chat endpoint.
+    """Response model for streaming chat endpoint."""
 
-    Attributes:
-        content: The content of the current chunk.
-        done: Whether the stream is complete.
-    """
-
+    event_type: Literal["token", "step", "tool_call", "tool_result", "approval_required", "done", "error"] = Field(
+        default="token",
+        description="Structured SSE event type for UI progress and thinking display",
+    )
     content: str = Field(default="", description="The content of the current chunk")
+    step: Optional[int] = Field(default=None, description="Current progress step (1, 2, or 3)")
+    tool_info: Optional[dict[str, Any]] = Field(default=None, description="Tool invocation or SQL metadata")
+    approval: Optional[dict[str, Any]] = Field(default=None, description="Structured HITL approval payload")
     done: bool = Field(default=False, description="Whether the stream is complete")
 
 

@@ -1,7 +1,9 @@
 """This file contains the LangGraph Agent/workflow and interactions with the LLM."""
 
 import asyncio
+import json
 from typing import (
+    Any,
     AsyncGenerator,
     Optional,
 )
@@ -194,7 +196,7 @@ class LangGraphAgent:
             Command: Command object with updated messages, retry state, and routing back to chat.
         """
         tool_calls = state.messages[-1].tool_calls
-        max_tool_chars = 4000
+        max_tool_chars = 12000
 
         async def _execute_tool(tool_call: dict) -> ToolMessage:
             tool_result = await self.tools_by_name[tool_call["name"]].ainvoke(tool_call["args"])
@@ -410,18 +412,8 @@ class LangGraphAgent:
         session_id: str,
         user_id: Optional[str] = None,
         username: Optional[str] = None,
-    ) -> AsyncGenerator[str, None]:
-        """Get a stream response from the LLM.
-
-        Args:
-            messages (list[Message]): The messages to send to the LLM.
-            session_id (str): The session ID for the conversation.
-            user_id (Optional[str]): The user ID for the conversation.
-            username (Optional[str]): The display name of the user.
-
-        Yields:
-            str: Tokens of the LLM response.
-        """
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Get structured streaming events (steps, tool calls, tokens, HITL) from the LangGraph workflow."""
         callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
         config: RunnableConfig = {
             "configurable": {"thread_id": session_id},
@@ -437,7 +429,8 @@ class LangGraphAgent:
         graph = await self._get_graph()
 
         try:
-            # Run state check and memory search concurrently to save 200-500ms
+            yield {"event_type": "step", "step": 1, "content": "正在理解需求并规划执行路径..."}
+
             state, relevant_memory = await asyncio.gather(
                 graph.aget_state(config),
                 memory_service.search(user_id, messages[-1].content),
@@ -450,17 +443,55 @@ class LangGraphAgent:
                 relevant_memory = relevant_memory or "No relevant memory found."
                 graph_input = {"messages": dump_messages(messages), "long_term_memory": relevant_memory}
 
-            async for token, _ in graph.astream(
+            async for mode, chunk in graph.astream(
                 graph_input,
                 config,
-                stream_mode="messages",
+                stream_mode=["messages", "updates"],
             ):
-                if not isinstance(token, (AIMessage, AIMessageChunk)):
-                    continue
-
-                text = extract_text_content(token.content)
-                if text:
-                    yield text
+                if mode == "messages":
+                    token, _ = chunk
+                    if not isinstance(token, (AIMessage, AIMessageChunk)):
+                        continue
+                    # Skip intermediate tool-calling prelude chunks to keep final answer clean
+                    if getattr(token, "tool_calls", None) or getattr(token, "tool_call_chunks", None):
+                        continue
+                    text = extract_text_content(token.content)
+                    if text:
+                        yield {"event_type": "token", "step": 3, "content": text}
+                elif mode == "updates" and isinstance(chunk, dict):
+                    if "chat" in chunk and chunk["chat"]:
+                        chat_msgs = chunk["chat"].get("messages", [])
+                        if chat_msgs and isinstance(chat_msgs[-1], AIMessage) and chat_msgs[-1].tool_calls:
+                            for tc in chat_msgs[-1].tool_calls:
+                                tool_name = tc.get("name", "unknown")
+                                yield {
+                                    "event_type": "tool_call",
+                                    "step": 2,
+                                    "content": f"正在调用工具 `{tool_name}`...",
+                                    "tool_info": {"name": tool_name, "args": tc.get("args", {})},
+                                }
+                    elif "tool_call" in chunk and chunk["tool_call"]:
+                        tool_msgs = chunk["tool_call"].get("messages", [])
+                        for tm in tool_msgs:
+                            if not isinstance(tm, ToolMessage):
+                                continue
+                            raw_text = str(tm.content)
+                            info: dict[str, Any] = {"name": tm.name}
+                            if raw_text.startswith("{"):
+                                try:
+                                    parsed = json.loads(raw_text)
+                                    if isinstance(parsed, dict):
+                                        info.update(parsed)
+                                except json.JSONDecodeError:
+                                    info["raw"] = raw_text[:400]
+                            else:
+                                info["raw"] = raw_text[:400]
+                            yield {
+                                "event_type": "tool_result",
+                                "step": 2,
+                                "content": f"工具 `{tm.name}` 执行完成",
+                                "tool_info": info,
+                            }
 
             # After streaming completes, check for interrupt or update memory
             state = await graph.aget_state(config)
@@ -472,7 +503,12 @@ class LangGraphAgent:
                     else str(interrupt_value)
                 )
                 logger.info("graph_interrupted_stream", session_id=session_id, interrupt_value=display_text)
-                yield display_text
+                yield {
+                    "event_type": "approval_required",
+                    "step": 3,
+                    "content": display_text,
+                    "approval": interrupt_value if isinstance(interrupt_value, dict) else {"message": display_text},
+                }
             elif state.values and "messages" in state.values:
                 create_background_task(memory_service.add(user_id, state.values["messages"]))
         except GraphInterrupt:
@@ -484,7 +520,12 @@ class LangGraphAgent:
                 else str(interrupt_value)
             )
             logger.info("graph_interrupted_stream", session_id=session_id, interrupt_value=display_text)
-            yield display_text
+            yield {
+                "event_type": "approval_required",
+                "step": 3,
+                "content": display_text,
+                "approval": interrupt_value if isinstance(interrupt_value, dict) else {"message": display_text},
+            }
         except Exception as stream_error:
             logger.exception("stream_processing_failed", error=str(stream_error), session_id=session_id)
             raise stream_error

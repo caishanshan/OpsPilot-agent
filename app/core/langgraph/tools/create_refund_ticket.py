@@ -62,7 +62,7 @@ async def create_refund_ticket(order_no: str, refund_amount: float, issue_type: 
     Args:
         order_no: Order number (e.g. '10024').
         refund_amount: Requested refund amount in RMB.
-        issue_type: Category such as '商品破损', '质量问题', '物流延迟', or '七天无理由'.
+        issue_type: Category such as '商品破损', '质量问题', '物流延迟', '七天无理由', or '其他'.
         reason: Detailed reason for the refund request.
 
     Returns:
@@ -104,16 +104,16 @@ async def create_refund_ticket(order_no: str, refund_amount: float, issue_type: 
                 "issue_type": issue_type,
                 "reason": reason,
                 "message": (
-                    f"⏸️ 退款工单审批确认：订单 #{order['order_no']}（客户：{order['customer_name']}，"
-                    f"实付 ¥{max_amount}），申请退款 ¥{refund_amount}，原因：{issue_type} - {reason}。"
-                    f"请回复“批准”或“驳回”。"
+                    f"⏸️ 高危操作二次确认：我已核实订单 #{order['order_no']}（客户：{order['customer_name']}，"
+                    f"实付 ¥{max_amount}），即将创建 ¥{refund_amount} 的退款工单（原因：{issue_type} - {reason}）。"
+                    f"请在下方确认参数无误后提交，或取消本次操作。"
                 ),
             }
         )
 
         approved, final_amount, comment = _parse_approval(human_decision, refund_amount)
         if not approved:
-            return f"[CANCELLED] 人工审批已驳回订单 #{order['order_no']} 的退款申请（备注：{comment or '无'}），未写入数据库。"
+            return f"[CANCELLED] 已取消订单 #{order['order_no']} 的退款工单提交（备注：{comment or '无'}），未写入数据库。"
 
         if final_amount <= 0 or final_amount > max_amount:
             return f"[VALIDATION_ERROR] 审批调整后的金额 ¥{final_amount} 超出合理范围（0 ~ ¥{max_amount}）。"

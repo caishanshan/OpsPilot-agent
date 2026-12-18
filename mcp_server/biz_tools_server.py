@@ -76,8 +76,18 @@ def query_ops_db(sql: str) -> str:
         with conn.cursor() as cur:
             cur.execute(safe_sql)
             rows: list[dict[str, Any]] = cur.fetchall()
+            total_rows = len(rows)
+            max_preview = 30
+            truncated = total_rows > max_preview
+            preview_rows = rows[:max_preview]
             return json.dumps(
-                {"executed_sql": safe_sql, "row_count": len(rows), "rows": rows},
+                {
+                    "executed_sql": safe_sql,
+                    "row_count": total_rows,
+                    "truncated": truncated,
+                    "note": f"共 {total_rows} 条，已展示前 {max_preview} 条完整记录" if truncated else "",
+                    "rows": preview_rows,
+                },
                 ensure_ascii=False,
                 default=str,
             )

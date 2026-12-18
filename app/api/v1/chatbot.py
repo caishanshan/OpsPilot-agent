@@ -140,15 +140,15 @@ async def chat_stream(
             """
             try:
                 with llm_stream_duration_seconds.labels(model=agent.llm_service.get_llm().get_name()).time():
-                    async for chunk in agent.get_stream_response(
+                    async for event in agent.get_stream_response(
                         chat_request.messages, session.id, user_id=str(session.user_id), username=session.username
                     ):
-                        response = StreamResponse(content=chunk, done=False)
-                        yield f"data: {json.dumps(response.model_dump(mode='json'))}\n\n"
+                        response = StreamResponse(**event, done=False)
+                        yield f"data: {json.dumps(response.model_dump(mode='json'), ensure_ascii=False)}\n\n"
 
                 # Send final message indicating completion
-                final_response = StreamResponse(content="", done=True)
-                yield f"data: {json.dumps(final_response.model_dump(mode='json'))}\n\n"
+                final_response = StreamResponse(event_type="done", content="", done=True)
+                yield f"data: {json.dumps(final_response.model_dump(mode='json'), ensure_ascii=False)}\n\n"
 
             except Exception as e:
                 logger.exception(
@@ -156,8 +156,8 @@ async def chat_stream(
                     session_id=session.id,
                     error=str(e),
                 )
-                error_response = StreamResponse(content=str(e), done=True)
-                yield f"data: {json.dumps(error_response.model_dump(mode='json'))}\n\n"
+                error_response = StreamResponse(event_type="error", content=str(e), done=True)
+                yield f"data: {json.dumps(error_response.model_dump(mode='json'), ensure_ascii=False)}\n\n"
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 

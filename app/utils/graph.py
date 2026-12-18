@@ -129,15 +129,19 @@ def prepare_messages(messages: list[Message], system_prompt: str) -> list[Messag
         list[Message]: The prepared messages.
     """
     try:
+        # Use a generous input-context budget instead of completion MAX_TOKENS
+        input_token_budget = max(settings.MAX_TOKENS * 8, 16000)
         trimmed_messages = _trim_messages(
             dump_messages(messages),
             strategy="last",
             token_counter=_count_tokens_tiktoken,
-            max_tokens=settings.MAX_TOKENS,
+            max_tokens=input_token_budget,
             start_on="human",
             include_system=False,
             allow_partial=False,
         )
+        if not trimmed_messages and messages:
+            trimmed_messages = dump_messages(messages)[-6:]
     except ValueError as e:
         # Handle unrecognized content blocks (e.g., reasoning blocks from GPT-5)
         if "Unrecognized content block type" in str(e):
