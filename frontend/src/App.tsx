@@ -123,7 +123,7 @@ export default function App() {
       {
         role: "assistant",
         content:
-          "你好！我是 **OpsPilot 智能运营副驾驶**。全量数据检索请直接向我提问，右侧可随时展开/收起核心经营指标与最近审批工单动态。",
+          "你好！我是 **OpsPilot 智能运营控制台**。全量数据检索请直接向我提问，右侧可随时展开/收起核心经营指标与最近审批工单动态。",
       },
     ]);
     setPendingApproval(null);

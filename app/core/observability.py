@@ -1,6 +1,9 @@
 """Observability module for the application."""
 
-from langfuse import Langfuse
+from langfuse import (
+    Langfuse,
+    get_client,
+)
 from langfuse.langchain import CallbackHandler
 
 from app.core.config import settings
@@ -32,12 +35,17 @@ def langfuse_init():
 
 
 def get_langfuse_callback_handler() -> CallbackHandler:
-    """Create a Langfuse CallbackHandler for tracking LLM interactions.
+    """Create a fresh Langfuse CallbackHandler for tracking LLM interactions."""
+    return CallbackHandler(
+        public_key=settings.LANGFUSE_PUBLIC_KEY or None,
+        update_trace=True,
+    )
 
-    Returns:
-        CallbackHandler: Configured Langfuse callback handler.
-    """
-    return CallbackHandler()
+
+def flush_langfuse() -> None:
+    """Flush pending Langfuse spans to the server."""
+    if settings.LANGFUSE_TRACING_ENABLED:
+        get_client(public_key=settings.LANGFUSE_PUBLIC_KEY or None).flush()
 
 
 langfuse_callback_handler = get_langfuse_callback_handler()

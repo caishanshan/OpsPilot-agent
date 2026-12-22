@@ -46,7 +46,10 @@ from app.core.config import settings
 from app.core.langgraph.tools import tools
 from app.core.logging import logger
 from app.core.metrics import llm_inference_duration_seconds
-from app.core.observability import langfuse_callback_handler
+from app.core.observability import (
+    flush_langfuse,
+    get_langfuse_callback_handler,
+)
 from app.core.prompts import load_system_prompt
 from app.schemas import (
     GraphState,
@@ -316,7 +319,9 @@ class LangGraphAgent:
             list[Message]: The response from the LLM.
         """
         graph = await self._get_graph()
-        callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
+        callbacks: list[BaseCallbackHandler] = (
+            [get_langfuse_callback_handler()] if settings.LANGFUSE_TRACING_ENABLED else []
+        )
         config: RunnableConfig = {
             "configurable": {"thread_id": session_id},
             "callbacks": callbacks,
@@ -362,6 +367,7 @@ class LangGraphAgent:
                 return [Message(role="assistant", content=display_text)]
 
             create_background_task(memory_service.add(user_id, response["messages"]))
+            create_background_task(asyncio.to_thread(flush_langfuse))
             return self.__process_messages(response["messages"])
         except GraphInterrupt:
             state = await graph.aget_state(config)
@@ -386,7 +392,9 @@ class LangGraphAgent:
     ) -> list[Message]:
         """Resume an interrupted Human-in-the-loop graph with structured approval payload."""
         graph = await self._get_graph()
-        callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
+        callbacks: list[BaseCallbackHandler] = (
+            [get_langfuse_callback_handler()] if settings.LANGFUSE_TRACING_ENABLED else []
+        )
         config: RunnableConfig = {
             "configurable": {"thread_id": session_id},
             "callbacks": callbacks,
@@ -404,6 +412,7 @@ class LangGraphAgent:
 
         response = await graph.ainvoke(Command(resume=resume_payload), config=config)
         create_background_task(memory_service.add(user_id, response["messages"]))
+        await asyncio.to_thread(flush_langfuse)
         return self.__process_messages(response["messages"])
 
     async def get_stream_response(
@@ -414,7 +423,9 @@ class LangGraphAgent:
         username: Optional[str] = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Get structured streaming events (steps, tool calls, tokens, HITL) from the LangGraph workflow."""
-        callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
+        callbacks: list[BaseCallbackHandler] = (
+            [get_langfuse_callback_handler()] if settings.LANGFUSE_TRACING_ENABLED else []
+        )
         config: RunnableConfig = {
             "configurable": {"thread_id": session_id},
             "callbacks": callbacks,
@@ -511,6 +522,7 @@ class LangGraphAgent:
                 }
             elif state.values and "messages" in state.values:
                 create_background_task(memory_service.add(user_id, state.values["messages"]))
+            await asyncio.to_thread(flush_langfuse)
         except GraphInterrupt:
             state = await graph.aget_state(config)
             interrupt_value = state.tasks[0].interrupts[0].value if state.tasks else "Waiting for input."
