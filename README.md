@@ -317,6 +317,17 @@ make eval-quick ENV=development        # Langfuse Trace 抽样评测
 - **专题文档**：[快速开始](docs/getting-started.md) · [系统架构](docs/architecture.md) · [环境变量配置](docs/configuration.md) · [认证与会话](docs/authentication.md) · [数据库与迁移](docs/database.md) · [LLM 服务与降级](docs/llm-service.md) · [长期记忆](docs/memory.md) · [可观测性](docs/observability.md) · [Docker 与监控栈](docs/docker.md) · [LLM 评测](docs/evaluation.md)
 - **开发约定**：Python 依赖统一用 `uv` 管理，类型检查用 Pyright，Lint/格式化用 Ruff；数据库访问保持异步；日志采用 `structlog`（`lowercase_with_underscores`）。更多协作规范见 [AGENTS.md](AGENTS.md)，安全披露见 [SECURITY.md](SECURITY.md)。
 
+## 致谢
+
+本项目基于开源模板 [fastapi-langgraph-agent-production-ready-template](https://github.com/wassim249/fastapi-langgraph-agent-production-ready-template) 构建工程底座，在此基础上面向电商运营与售后场景进行了深度二次开发，核心新增与重构内容包括：
+
+- MySQL 业务数据库建模（`ops_pilot_db`）与三层只读安全 Text2SQL 工具；
+- LangGraph 状态机中的 SQL 报错自修正（Self-Correction）与熔断机制、上下文预算控制；
+- 独立 MCP Server（`mcp_server/biz_tools_server.py`）与 `stdio` 工具解耦；
+- 退款工单写入前的 Human-in-the-loop 二次确认流（`interrupt()` / `/chatbot/resume`）；
+- React + TypeScript 流式控制台、经营概览与待办工单工作台；
+- 25 条自动化业务评测集（`evals/biz_dataset.json`）与 Benchmark 评测流水线。
+
 ## License
 
 详见 [LICENSE](LICENSE)。
